@@ -40,10 +40,18 @@ struct TrackedPlayerView: View {
     @State private var lastStoredAt: Date = .distantPast
     @State private var progressTask: Task<Void, Never>?
     @State private var resumeTask: Task<Void, Never>?
+    /// Set when AVPlayer cannot open the link; VLC then plays it instead.
+    @State private var usesVLCFallback = false
+
+    /// Containers AVPlayer cannot open go straight to VLC.
+    private var needsVLC: Bool {
+        url.isFileURL || usesVLCFallback ||
+            ["mkv", "avi", "webm", "flv", "wmv", "ts", "m2ts", "ogv"].contains(url.pathExtension.lowercased())
+    }
 
     @ViewBuilder
     var body: some View {
-        if url.isFileURL {
+        if needsVLC {
             VLCLocalTrackedPlayerView(
                 url: url,
                 item: item,
@@ -471,6 +479,12 @@ struct TrackedPlayerView: View {
     @MainActor
     private func reportFailure(_ message: String) {
         guard errorMessage == nil else { return }
+        // VLC supports far more containers, codecs and servers than AVPlayer.
+        if !usesVLCFallback {
+            stopPlayback()
+            usesVLCFallback = true
+            return
+        }
         errorMessage = message
         resumeTask?.cancel()
         resumeTask = nil
