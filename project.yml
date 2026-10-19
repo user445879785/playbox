@@ -23,6 +23,11 @@ targets:
         embed: true
       - package: VLCKit
         product: VLCKit
+    info:
+      path: Playbox/Info.plist
+      properties:
+        # Allow 120 Hz on ProMotion iPhones.
+        CADisableMinimumFrameDurationOnPhone: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.playboxapp.playbox
