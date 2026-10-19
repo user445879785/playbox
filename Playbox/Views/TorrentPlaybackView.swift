@@ -70,7 +70,7 @@ struct TorrentPlaybackView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white.opacity(0.76))
 
-                    Text("Downloaded: \(String(format: "%.2f", engine.progress * 100))% · \(engine.peerCount) peers")
+                    Text(downloadedText)
                         .font(.system(size: 13))
                         .monospacedDigit()
                         .contentTransition(.numericText())
@@ -128,6 +128,19 @@ struct TorrentPlaybackView: View {
         formatter.includesUnit = true
         formatter.isAdaptive = true
         return formatter.string(fromByteCount: Int64(bytesPerSecond)) + "/s"
+    }
+
+    /// e.g. "Downloaded 12.4 MB of 1.8 GB (0.69%) · 2 peers"
+    private var downloadedText: String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        let received = max(engine.receivedBytes, Int64(engine.progress * Double(engine.fileSize)))
+        var text = "Downloaded " + formatter.string(fromByteCount: received)
+        if engine.fileSize > 0 {
+            let percent = min(100, Double(received) / Double(engine.fileSize) * 100)
+            text += " of " + formatter.string(fromByteCount: engine.fileSize) + String(format: " (%.2f%%)", percent)
+        }
+        return text + " · \(engine.peerCount) peers"
     }
 
     private var statusTitle: String {

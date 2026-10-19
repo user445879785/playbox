@@ -270,6 +270,8 @@ public struct LibtorrentProgress: Sendable, Equatable, Codable {
     public let totalBytes: Int64?
     public let percentComplete: Double?
     public let bytesPerSecond: Double?
+    /// Payload bytes received so far, including unverified blocks.
+    public let receivedBytes: Int64?
     public let totalBytesPerSecond: Double?
     public let protocolBytesPerSecond: Double?
     public let streamingBufferedBytes: Int64?
@@ -292,6 +294,7 @@ public struct LibtorrentProgress: Sendable, Equatable, Codable {
         totalBytes: Int64? = nil,
         percentComplete: Double? = nil,
         bytesPerSecond: Double? = nil,
+        receivedBytes: Int64? = nil,
         totalBytesPerSecond: Double? = nil,
         protocolBytesPerSecond: Double? = nil,
         streamingBufferedBytes: Int64? = nil,
@@ -312,6 +315,7 @@ public struct LibtorrentProgress: Sendable, Equatable, Codable {
         self.totalBytes = totalBytes
         self.percentComplete = percentComplete
         self.bytesPerSecond = bytesPerSecond
+        self.receivedBytes = receivedBytes
         self.totalBytesPerSecond = totalBytesPerSecond
         self.protocolBytesPerSecond = protocolBytesPerSecond
         self.streamingBufferedBytes = streamingBufferedBytes

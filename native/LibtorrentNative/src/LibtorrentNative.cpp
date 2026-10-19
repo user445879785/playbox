@@ -1853,7 +1853,7 @@ private:
                         continue;
                     }
                     const bool due = !state.last_progress_poll.has_value() ||
-                        now - *state.last_progress_poll >= std::chrono::milliseconds(250);
+                        now - *state.last_progress_poll >= std::chrono::milliseconds(50);
                     if (!due && !state.progress_dirty) {
                         continue;
                     }
@@ -2030,6 +2030,9 @@ private:
         json << "\"totalBytes\":" << status.total_wanted << ",";
         json << "\"percentComplete\":" << percent << ",";
         json << "\"bytesPerSecond\":" << status.download_payload_rate << ",";
+        // All payload received this session, including pieces not yet
+        // verified, so the app can show data arriving block by block.
+        json << "\"receivedBytes\":" << status.total_payload_download << ",";
         json << "\"totalBytesPerSecond\":" << status.download_rate << ",";
         json << "\"protocolBytesPerSecond\":"
              << std::max(0, status.download_rate - status.download_payload_rate) << ",";

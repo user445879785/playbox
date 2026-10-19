@@ -18,6 +18,9 @@ final class TorrentEngine: ObservableObject {
     @Published private(set) var bufferedBytes: Int64 = 0
     @Published private(set) var bufferTargetBytes: Int64 = 0
     @Published private(set) var diagnosticText: String = "libtorrent starting…"
+    /// Bytes received so far (updated every 50 ms) and the selected file's size.
+    @Published private(set) var receivedBytes: Int64 = 0
+    @Published private(set) var fileSize: Int64 = 0
 
     @Published private(set) var bufferedProgress: Double?
     @Published private(set) var seekBufferProgress: Double = 0
@@ -34,6 +37,8 @@ final class TorrentEngine: ObservableObject {
     private var streamingURL: URL?
     private var completedFile = false
     private var selectedFileSize: Int64 = 0
+    /// Recent (time, bytes) samples for a live speed over the last ~1.5 s.
+    private var speedSamples: [(Date, Int64)] = []
     private var nativePlaybackPosition: Double?
     private var nativePlaybackBufferedBytes: Int64 = 0
     private var nativePlaybackBufferTargetBytes: Int64 = 0
@@ -414,6 +419,9 @@ final class TorrentEngine: ObservableObject {
         streamingURL = nil
         completedFile = false
         selectedFileSize = 0
+        receivedBytes = 0
+        fileSize = 0
+        speedSamples = []
         nativePlaybackPosition = nil
         nativePlaybackBufferedBytes = 0
         nativePlaybackBufferTargetBytes = 0
@@ -507,7 +515,19 @@ final class TorrentEngine: ObservableObject {
         let peers = snapshot.peerCount
             ?? snapshot.swarmDiagnostics?.connectedPeers
             ?? 0
-        let speed = max(0, snapshot.bytesPerSecond ?? 0)
+        var speed = max(0, snapshot.bytesPerSecond ?? 0)
+        if let received = snapshot.receivedBytes {
+            // libtorrent's own rate refreshes about once a second; measure
+            // from the byte counter instead so the speed moves with the data.
+            let now = Date()
+            receivedBytes = received
+            speedSamples.append((now, received))
+            speedSamples.removeAll { now.timeIntervalSince($0.0) > 1.5 }
+            if let first = speedSamples.first, now.timeIntervalSince(first.0) >= 0.3 {
+                speed = Double(received - first.1) / now.timeIntervalSince(first.0)
+            }
+        }
+        fileSize = selectedFileSize
         let buffered = max(0, snapshot.streamingBufferedBytes ?? 0)
         let target = max(0, snapshot.streamingBufferTargetBytes ?? 0)
         let headProgress = target > 0
