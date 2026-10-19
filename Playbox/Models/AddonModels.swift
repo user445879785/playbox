@@ -43,6 +43,18 @@ struct AddonCatalog: Codable, Hashable {
     let type: String
     let id: String
     let name: String?
+    let extra: [AddonCatalogExtra]?
+    // Legacy manifests list supported extras by name only.
+    let extraSupported: [String]?
+
+    var supportsSearch: Bool {
+        extra?.contains { $0.name == "search" } == true || extraSupported?.contains("search") == true
+    }
+}
+
+struct AddonCatalogExtra: Codable, Hashable {
+    let name: String
+    let isRequired: Bool?
 }
 
 struct MetaPreview: Codable, Identifiable, Hashable {

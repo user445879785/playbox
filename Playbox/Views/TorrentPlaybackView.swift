@@ -14,19 +14,24 @@ struct TorrentPlaybackView: View {
             Color.black.ignoresSafeArea()
 
             if let streamURL {
-                TrackedPlayerView(
+                // The local stream server (http://127.0.0.1) blocks reads until
+                // pieces arrive and follows read offsets itself, so time-based
+                // priority updates and seek pre-buffering only apply to the
+                // growing-file fallback.
+                let followsPlayback = streamURL.isFileURL
+                VLCLocalTrackedPlayerView(
                     url: streamURL,
                     item: item,
                     subtitles: subtitles,
                     selectedSubtitle: selectedSubtitle,
                     bufferedProgress: engine.bufferedProgress,
                     playbackDiagnostics: engine.playbackDiagnostics,
-                    onPlaybackPosition: { seconds, duration in
+                    onPlaybackPosition: followsPlayback ? { seconds, duration in
                         engine.reportPlaybackPosition(seconds: seconds, duration: duration)
-                    },
-                    prepareSeek: { position in
+                    } : nil,
+                    prepareSeek: followsPlayback ? { position in
                         await engine.prepareSeek(to: position)
-                    },
+                    } : nil,
                     onPlaybackEvent: { event in
                         engine.recordPlaybackEvent(event)
                     }
@@ -105,6 +110,8 @@ struct TorrentPlaybackView: View {
                 .padding(24)
             }
         }
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
         .onReceive(engine.$state) { state in
             guard streamURL == nil else { return }
             if case .ready(let url) = state {

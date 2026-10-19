@@ -51,7 +51,7 @@ struct DetailView: View {
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadDetails() }
-        .sheet(item: $playerURL) { value in
+        .fullScreenCover(item: $playerURL) { value in
             TrackedPlayerView(
                 url: value.url,
                 item: metadata ?? item,
@@ -59,7 +59,7 @@ struct DetailView: View {
                 selectedSubtitle: value.selectedSubtitle
             )
         }
-        .sheet(item: $torrentPlayerSession, onDismiss: {
+        .fullScreenCover(item: $torrentPlayerSession, onDismiss: {
             if activeTorrentAction == .play {
                 cancelActiveTorrent()
             }

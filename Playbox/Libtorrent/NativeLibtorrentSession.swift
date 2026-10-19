@@ -108,6 +108,24 @@ import Foundation
             }
         }
 
+        public func availableBytes(jobId: UUID, fileIndex: Int, offset: Int64) throws -> Int64 {
+            guard let command = library.availableBytes else {
+                throw LibtorrentRuntimeError.missingNativeSymbol("tryagi_libtorrent_job_available_bytes")
+            }
+            let json = try Self.encode(NativeLibtorrentAvailableBytesRequest(
+                jobId: jobId,
+                fileIndex: fileIndex,
+                offset: max(0, offset)
+            ))
+            let code = json.withCString { pointer in
+                command(handle, pointer)
+            }
+            guard code >= 0 else {
+                throw nativeError(operation: "available_bytes", code: code)
+            }
+            return Int64(code)
+        }
+
         public func reannounce(jobId: UUID) async throws {
             guard let command = library.reannounce else {
                 throw LibtorrentRuntimeError.missingNativeSymbol("tryagi_libtorrent_job_reannounce")
@@ -246,6 +264,7 @@ import Foundation
         let applySelection: NativeJSONCommand
         let updateRateLimits: NativeJSONCommand?
         let updatePlaybackPosition: NativeJSONCommand?
+        let availableBytes: NativeJSONCommand?
         let reannounce: NativeJSONCommand?
         let refreshPeers: NativeJSONCommand?
         let pause: NativeJSONCommand
@@ -263,6 +282,7 @@ import Foundation
             applySelection: @escaping NativeJSONCommand,
             updateRateLimits: NativeJSONCommand? = nil,
             updatePlaybackPosition: NativeJSONCommand? = nil,
+            availableBytes: NativeJSONCommand? = nil,
             reannounce: NativeJSONCommand? = nil,
             refreshPeers: NativeJSONCommand? = nil,
             pause: @escaping NativeJSONCommand,
@@ -278,6 +298,7 @@ import Foundation
             self.applySelection = applySelection
             self.updateRateLimits = updateRateLimits
             self.updatePlaybackPosition = updatePlaybackPosition
+            self.availableBytes = availableBytes
             self.reannounce = reannounce
             self.refreshPeers = refreshPeers
             self.pause = pause
@@ -357,6 +378,11 @@ import Foundation
             )
             self.updatePlaybackPosition = Self.loadOptionalSymbol(
                 "tryagi_libtorrent_job_update_playback_position",
+                from: dynamicLibraryHandle,
+                as: NativeJSONCommand.self
+            )
+            self.availableBytes = Self.loadOptionalSymbol(
+                "tryagi_libtorrent_job_available_bytes",
                 from: dynamicLibraryHandle,
                 as: NativeJSONCommand.self
             )
@@ -454,6 +480,12 @@ import Foundation
     private struct NativeLibtorrentPlaybackPositionRequest: Encodable {
         let jobId: UUID
         let progress: Double
+    }
+
+    private struct NativeLibtorrentAvailableBytesRequest: Encodable {
+        let jobId: UUID
+        let fileIndex: Int
+        let offset: Int64
     }
 
     private struct NativeLibtorrentRateLimitsRequest: Encodable {

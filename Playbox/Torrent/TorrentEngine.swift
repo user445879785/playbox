@@ -42,6 +42,8 @@ final class TorrentEngine: ObservableObject {
     private var session: (any LibtorrentSession)?
     private var currentJobID: UUID?
     private var selectedFileIndex: Int?
+    private var streamServer: TorrentStreamServer?
+    private var streamCompletion: StreamCompletion?
     private let cacheDirectory: URL
 
     init() {
@@ -186,6 +188,8 @@ final class TorrentEngine: ObservableObject {
                         }
 
                         completedFile = true
+                        // The stream server keeps serving the finished file after the job ends.
+                        streamCompletion?.markComplete()
                         bufferedProgress = 1
                         let finalDiagnostics = diagnostics(for: snapshot)
                         try? await nativeSession.cancel(jobId: jobID)
@@ -203,12 +207,20 @@ final class TorrentEngine: ObservableObject {
                     case .streamReady(let readiness):
                         guard streaming else { continue }
                         selectedFileIndex = readiness.primaryFileIndex
-                        streamingURL = readiness.fileURL
+                        // Prefer the local HTTP server: its reads wait for verified
+                        // pieces. Older native builds fall back to the growing file.
+                        let playbackURL = await startStreamServer(
+                            readiness: readiness,
+                            session: nativeSession,
+                            jobID: jobID
+                        ) ?? readiness.fileURL
+                        guard currentJobID == jobID else { return }
+                        streamingURL = playbackURL
                         if bufferReadySeconds == nil, let started = operationStartedAt {
                             bufferReadySeconds = Date().timeIntervalSince(started)
                         }
                         update(
-                            .ready(readiness.fileURL),
+                            .ready(playbackURL),
                             progress: progress,
                             peers: peerCount,
                             speed: downloadSpeed,
@@ -230,6 +242,7 @@ final class TorrentEngine: ObservableObject {
         } catch is CancellationError {
             try? await nativeSession.cancel(jobId: jobID)
             guard currentJobID == jobID else { return }
+            stopStreamServer()
             clearJobReferences()
             update(
                 .idle,
@@ -243,6 +256,7 @@ final class TorrentEngine: ObservableObject {
             guard currentJobID == jobID else { return }
             let message = error.localizedDescription
             seekError = message
+            stopStreamServer()
             clearJobReferences()
             update(
                 .failed(message),
@@ -550,10 +564,57 @@ final class TorrentEngine: ObservableObject {
         isSeeking = false
         finishStall()
         await previousPositionUpdate?.value
+        stopStreamServer()
         if let session, let currentJobID {
             try? await session.cancel(jobId: currentJobID)
         }
         clearJobReferences()
+    }
+
+    private func startStreamServer(
+        readiness: LibtorrentStreamReadiness,
+        session: any LibtorrentSession,
+        jobID: UUID
+    ) async -> URL? {
+        stopStreamServer()
+        let fileIndex = readiness.primaryFileIndex
+        guard let size = readiness.totalBytes, size > 0,
+              (try? session.availableBytes(jobId: jobID, fileIndex: fileIndex, offset: 0)) != nil
+        else { return nil }
+
+        let completion = StreamCompletion()
+        let server = TorrentStreamServer(source: .init(
+            fileURL: readiness.fileURL,
+            fileSize: size,
+            available: { offset in
+                if completion.isComplete { return max(0, size - offset) }
+                return try? session.availableBytes(jobId: jobID, fileIndex: fileIndex, offset: offset)
+            },
+            focus: { offset in
+                guard !completion.isComplete else { return }
+                let progress = Double(offset) / Double(size)
+                Task { try? await session.updatePlaybackPosition(jobId: jobID, progress: progress) }
+            }
+        ))
+        do {
+            let url = try await server.start()
+            guard currentJobID == jobID else {
+                server.stop()
+                return nil
+            }
+            streamServer = server
+            streamCompletion = completion
+            return url
+        } catch {
+            server.stop()
+            return nil
+        }
+    }
+
+    private func stopStreamServer() {
+        streamServer?.stop()
+        streamServer = nil
+        streamCompletion = nil
     }
 
     private func clearJobReferences() {
@@ -604,6 +665,13 @@ final class TorrentEngine: ObservableObject {
         formatter.includesUnit = true
         formatter.isAdaptive = true
         return formatter.string(fromByteCount: Int64(bytesPerSecond)) + "/s"
+    }
+
+    private final class StreamCompletion: @unchecked Sendable {
+        private let lock = NSLock()
+        private var complete = false
+        var isComplete: Bool { lock.withLock { complete } }
+        func markComplete() { lock.withLock { complete = true } }
     }
 
     private enum EngineError: LocalizedError {

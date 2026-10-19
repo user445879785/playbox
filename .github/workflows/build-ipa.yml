@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - 'Playbox/**'
+      - 'PlayboxMusic/**'
       - 'native/**'
       - 'vendor/**'
       - 'ThirdParty/**'
@@ -90,6 +91,25 @@ jobs:
             INFOPLIST_KEY_CFBundleVersion="${{ github.run_number }}" \
             build
 
+      - name: Build Playbox Music for physical iPhone (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Playbox.xcodeproj \
+            -scheme PlayboxMusic \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            INFOPLIST_KEY_CFBundleShortVersionString="$VERSION" \
+            INFOPLIST_KEY_CFBundleVersion="${{ github.run_number }}" \
+            build
+
       - name: Verify embedded torrent frameworks
         run: |
           set -euo pipefail
@@ -111,27 +131,37 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist"
           ls -lh "Playbox-v${VERSION}.ipa"
 
+          MUSIC_APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/PlayboxMusic.app"
+          test -d "$MUSIC_APP"
+          mkdir -p "$RUNNER_TEMP/music-package/Payload"
+          cp -R "$MUSIC_APP" "$RUNNER_TEMP/music-package/Payload/"
+          (cd "$RUNNER_TEMP/music-package" && zip -qry "$GITHUB_WORKSPACE/PlayboxMusic-v${VERSION}.ipa" Payload)
+          cp "$GITHUB_WORKSPACE/PlayboxMusic-v${VERSION}.ipa" "$GITHUB_WORKSPACE/PlayboxMusic-latest.ipa"
+          ls -lh "PlayboxMusic-v${VERSION}.ipa"
+
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: Playbox-unsigned-IPA
-          path: Playbox-v*.ipa
+          path: |
+            Playbox-v*.ipa
+            PlayboxMusic-v*.ipa
           if-no-files-found: error
           retention-days: 30
 
       - name: Create versioned GitHub Release
-        if: success()
+        if: success() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "v${VERSION}" "Playbox-v${VERSION}.ipa" \
+          gh release create "v${VERSION}" "Playbox-v${VERSION}.ipa" "PlayboxMusic-v${VERSION}.ipa" \
             --target "${GITHUB_SHA}" \
             --title "Playbox v${VERSION}" \
             --notes "Automated Playbox iOS Release build. Version ${VERSION}. libtorrent 2.0.13 backend. Commit: ${GITHUB_SHA}."
 
       - name: Update stable latest release
-        if: success()
+        if: success() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -140,7 +170,7 @@ jobs:
           if [ -n "$LATEST_TAG" ]; then
             gh release delete "$LATEST_TAG" --cleanup-tag -y
           fi
-          gh release create "v${VERSION}-latest" Playbox-latest.ipa \
+          gh release create "v${VERSION}-latest" Playbox-latest.ipa PlayboxMusic-latest.ipa \
             --target "${GITHUB_SHA}" \
             --title "Playbox v${VERSION} — Latest" \
             --notes "Latest stable Playbox IPA. Version ${VERSION}. libtorrent 2.0.13 backend. Commit: ${GITHUB_SHA}."

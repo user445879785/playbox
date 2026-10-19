@@ -132,6 +132,8 @@ struct VLCLocalTrackedPlayerView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
         .sheet(isPresented: $showDiagnostics) {
             NavigationStack {
                 ScrollView {
@@ -692,8 +694,8 @@ final class VLCTorrentPlayerController: NSObject, ObservableObject {
         }
 
         if !hasBegunPlayback, !userPaused, !isSeeking,
-           now.timeIntervalSince(lastAdvancedAt) > 45, errorMessage == nil {
-            fail("The video did not begin playing within 45 seconds. Wait for more data and retry, or try another source.")
+           now.timeIntervalSince(lastAdvancedAt) > 90, errorMessage == nil {
+            fail("The video did not begin playing within 90 seconds. Wait for more data and retry, or try another source.")
             return
         }
 

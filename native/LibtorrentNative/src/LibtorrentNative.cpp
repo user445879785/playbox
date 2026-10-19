@@ -1382,6 +1382,37 @@ public:
         return 0;
     }
 
+    // Returns verified contiguous bytes of a file starting at a byte offset,
+    // capped to INT32_MAX. The local stream server uses it to block reads
+    // until pieces exist instead of handing the player unwritten (zero) data.
+    int available_bytes(const char *json) {
+        const std::string request_json = json == nullptr ? "" : json;
+        const auto file_index = extract_json_int(request_json, "fileIndex");
+        const auto offset = extract_json_int(request_json, "offset");
+        if (!file_index.has_value() || !offset.has_value() || *offset < 0) {
+            return fail("available bytes request requires jobId, fileIndex and offset");
+        }
+
+        std::int64_t available = 0;
+        const int code = with_handle(json, [&](lt::torrent_handle &handle) {
+            const auto status = handle.status(lt::torrent_handle::query_pieces);
+            available = contiguous_file_bytes(
+                handle,
+                static_cast<int>(*file_index),
+                status,
+                static_cast<std::int64_t>(*offset)
+            );
+        });
+        if (code != 0) {
+            return code;
+        }
+        return static_cast<int>(std::clamp<std::int64_t>(
+            available,
+            0,
+            std::numeric_limits<int>::max()
+        ));
+    }
+
     int reannounce(const char *json) {
         return with_handle(json, [](lt::torrent_handle &handle) {
             handle.force_reannounce();
@@ -2156,6 +2187,11 @@ int tryagi_libtorrent_job_update_rate_limits(void *session, const char *json) {
 int tryagi_libtorrent_job_update_playback_position(void *session, const char *json) {
     auto *native_session = as_session(session);
     return native_session == nullptr ? -1 : native_session->update_playback_position(json);
+}
+
+int tryagi_libtorrent_job_available_bytes(void *session, const char *json) {
+    auto *native_session = as_session(session);
+    return native_session == nullptr ? -1 : native_session->available_bytes(json);
 }
 
 int tryagi_libtorrent_job_reannounce(void *session, const char *json) {

@@ -365,6 +365,9 @@ public protocol LibtorrentSession: Sendable {
     func updateRateLimits(jobId: UUID, rateLimits: LibtorrentRateLimits) async throws
     /// Follow playback only for Play jobs; Download jobs keep their existing selection priorities.
     func updatePlaybackPosition(jobId: UUID, progress: Double) async throws
+    /// Verified contiguous bytes of a file starting at `offset`. Synchronous so
+    /// stream reads can poll it cheaply.
+    func availableBytes(jobId: UUID, fileIndex: Int, offset: Int64) throws -> Int64
     func reannounce(jobId: UUID) async throws
     func refreshPeers(jobId: UUID) async throws
     func pause(jobId: UUID) async throws
@@ -375,6 +378,10 @@ public protocol LibtorrentSession: Sendable {
 public extension LibtorrentSession {
     func updatePlaybackPosition(jobId _: UUID, progress _: Double) async throws {
         throw LibtorrentRuntimeError.missingNativeSymbol("tryagi_libtorrent_job_update_playback_position")
+    }
+
+    func availableBytes(jobId _: UUID, fileIndex _: Int, offset _: Int64) throws -> Int64 {
+        throw LibtorrentRuntimeError.missingNativeSymbol("tryagi_libtorrent_job_available_bytes")
     }
 }
 

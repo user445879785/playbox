@@ -57,6 +57,8 @@ struct TrackedPlayerView: View {
             )
         } else {
             directPlayer
+                .statusBarHidden()
+                .persistentSystemOverlays(.hidden)
                 .task {
                     subtitleController.select(selectedSubtitle)
                     await startPlayback()
