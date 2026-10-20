@@ -136,11 +136,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          LATEST_TAG="$(gh release list --limit 100 --json tagName,name --jq '.[] | select(.name | contains("Latest")) | .tagName' | head -n 1)"
+          # GitHub's API occasionally answers 500; retry each call.
+          retry() { for attempt in 1 2 3 4; do "$@" && return 0; sleep $((attempt * 5)); done; return 1; }
+          LATEST_TAG="$(retry gh release list --limit 100 --json tagName,name --jq '.[] | select(.name | contains("Latest")) | .tagName' | head -n 1)"
           if [ -n "$LATEST_TAG" ]; then
-            gh release delete "$LATEST_TAG" --cleanup-tag -y
+            retry gh release delete "$LATEST_TAG" --cleanup-tag -y || echo "Could not remove $LATEST_TAG; continuing."
           fi
-          gh release create "v${VERSION}-latest" Playbox-latest.ipa \
+          retry gh release create "v${VERSION}-latest" Playbox-latest.ipa \
             --target "${GITHUB_SHA}" \
             --title "Playbox v${VERSION} — Latest" \
             --notes "Latest stable Playbox IPA. Version ${VERSION}. libtorrent 2.0.13 backend. Commit: ${GITHUB_SHA}."
