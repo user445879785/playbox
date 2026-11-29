@@ -460,9 +460,9 @@ final class VLCTorrentPlayerController: NSObject, ObservableObject {
 
     func start(url: URL, resumeSeconds: Double) {
         let drawable = player.drawable
+        // stop() retires the old player in the background and leaves a fresh
+        // one, which isolates the old stopping input.
         stop()
-        // VLCKit's stop is asynchronous. A fresh player isolates the old stopping input.
-        player = VLCMediaPlayer()
         player.drawable = drawable
         sessionID = UUID()
         let activeSession = sessionID
@@ -496,8 +496,9 @@ final class VLCTorrentPlayerController: NSObject, ObservableObject {
             fail("VLC could not open this video. Try another source.")
             return
         }
-        // Retain existing caches until device timing can guide tuning.
-        media.addOptions(["file-caching": 1000, "network-caching": 2500])
+        // The local stream server already waits for verified pieces, so VLC
+        // does not need a long pre-roll before showing the first frame.
+        media.addOptions(["file-caching": 1000, "network-caching": 1500])
         player.media = media
         player.play()
         player.rate = Float(playbackRate)
@@ -617,9 +618,9 @@ final class VLCTorrentPlayerController: NSObject, ObservableObject {
         seekTask = nil
         player.delegate = nil
         sessionDelegate = nil
-        player.stop()
-        player.media = nil
-        player.drawable = nil
+        let retired = player
+        player = VLCMediaPlayer()
+        Self.retire(retired)
         isPlaying = false
         isOpening = false
         isBuffering = false
@@ -694,8 +695,8 @@ final class VLCTorrentPlayerController: NSObject, ObservableObject {
         }
 
         if !hasBegunPlayback, !userPaused, !isSeeking,
-           now.timeIntervalSince(lastAdvancedAt) > 90, errorMessage == nil {
-            fail("The video did not begin playing within 90 seconds. Wait for more data and retry, or try another source.")
+           now.timeIntervalSince(lastAdvancedAt) > 60, errorMessage == nil {
+            fail("The video did not start within 60 seconds. Tap Try Again to reopen it, or choose another source.")
             return
         }
 
@@ -742,6 +743,35 @@ final class VLCTorrentPlayerController: NSObject, ObservableObject {
         isSeeking = false
         pendingSeekProgress = nil
         onPlaybackEvent?(.failed(message))
+    }
+
+    private static let retireQueue = DispatchQueue(label: "playbox.vlc.retire", qos: .userInitiated)
+
+    /// Stops and releases a player away from the main thread.
+    ///
+    /// Stopping (and releasing) a VLC player waits for its input thread. That
+    /// thread can be blocked inside a read from the local torrent stream server
+    /// while it waits for pieces. Doing this on the main thread froze the app
+    /// when closing the player during "Opening video…" — and the main thread is
+    /// also what had to stop the stream server, so it could deadlock.
+    private static func retire(_ player: VLCMediaPlayer) {
+        let box = RetiredPlayer(player)
+        retireQueue.async {
+            box.player?.stop()
+            let deadline = Date().addingTimeInterval(5)
+            while let player = box.player, player.state != .stopped, Date() < deadline {
+                usleep(20_000)
+            }
+            // The drawable is a UIView: drop the player's reference on main.
+            DispatchQueue.main.sync { box.player?.drawable = nil }
+            // The final release (libvlc teardown) happens here, off main.
+            box.player = nil
+        }
+    }
+
+    private final class RetiredPlayer: @unchecked Sendable {
+        var player: VLCMediaPlayer?
+        init(_ player: VLCMediaPlayer) { self.player = player }
     }
 
     private static func format(milliseconds: Int) -> String {

@@ -87,7 +87,7 @@ final class TorrentEngine: ObservableObject {
             return
         }
 
-        let nativeSession = LibtorrentSessionFactory.makeDefault()
+        let nativeSession = LibtorrentSessionFactory.shared()
         let jobID = UUID()
 
         session = nativeSession
@@ -244,6 +244,9 @@ final class TorrentEngine: ObservableObject {
                     }
                 }
 
+                // A cancelled task ends the event stream; report that as a
+                // cancellation, not as a failure.
+                try Task.checkCancellation()
                 throw EngineError.message("The libtorrent event stream ended unexpectedly.")
             } onCancel: {
                 Task {
@@ -289,6 +292,13 @@ final class TorrentEngine: ObservableObject {
         bufferedBytes = 0
         bufferTargetBytes = 0
         diagnosticText = "libtorrent stopped"
+    }
+
+    /// Stops the local HTTP server right away so any VLC read blocked waiting
+    /// for torrent pieces returns, and the player can tear down instantly.
+    /// The torrent job itself is cancelled by the owner via `cancel()`.
+    func stopStreaming() {
+        stopStreamServer()
     }
 
     func playableURL() -> URL? {

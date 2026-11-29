@@ -390,6 +390,34 @@ public extension LibtorrentSession {
 }
 
 public enum LibtorrentSessionFactory {
+    private static let sharedLock = NSLock()
+    nonisolated(unsafe) private static var sharedSession: (any LibtorrentSession)?
+
+    /// One libtorrent session for the whole app.
+    ///
+    /// A new session per Play threw away the warm DHT routing table, so every
+    /// start bootstrapped peer discovery from zero. Destroying a session also
+    /// blocks while libtorrent tells trackers it stopped and joins its threads,
+    /// and that ran on the main thread when the last reference was dropped,
+    /// which froze the app after closing the player.
+    public static func shared() -> any LibtorrentSession {
+        sharedLock.lock()
+        defer { sharedLock.unlock() }
+        if let sharedSession { return sharedSession }
+        let session = makeDefault()
+        // Only cache a working session so a later call can retry.
+        if !(session is UnavailableLibtorrentSession) {
+            sharedSession = session
+        }
+        return session
+    }
+
+    /// Creates the shared session in the background so DHT bootstraps
+    /// before the first Play.
+    public static func prewarm() {
+        DispatchQueue.global(qos: .utility).async { _ = shared() }
+    }
+
     public static func makeDefault() -> any LibtorrentSession {
         #if canImport(Darwin)
             if let nativeSession = try? NativeLibtorrentSession() {

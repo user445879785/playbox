@@ -6,6 +6,10 @@ struct PlayboxApp: App {
     @StateObject private var library = LibraryStore()
     @StateObject private var downloads = DownloadManager()
 
+    init() {
+        LibtorrentSessionFactory.prewarm()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
