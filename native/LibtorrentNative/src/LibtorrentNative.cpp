@@ -750,6 +750,23 @@ lt::settings_pack make_settings() {
     settings.set_bool(lt::settings_pack::piece_extent_affinity, true);
     settings.set_int(lt::settings_pack::max_web_seed_connections, 12);
     settings.set_int(lt::settings_pack::urlseed_pipeline_size, 10);
+
+    // Faster peer discovery for magnets. By default libtorrent announces only
+    // to the first working tracker; Torrentio magnets list many trackers that
+    // each return different peers.
+    settings.set_bool(lt::settings_pack::announce_to_all_trackers, true);
+    settings.set_bool(lt::settings_pack::announce_to_all_tiers, true);
+    // Give up on dead peers and trackers sooner. Home routers with broken IPv6
+    // or a small PPPoE MTU tend to black-hole connections rather than refuse
+    // them, so the 15-20 s defaults leave startup waiting on silent sockets.
+    settings.set_int(lt::settings_pack::peer_connect_timeout, 7);
+    settings.set_int(lt::settings_pack::tracker_receive_timeout, 10);
+    settings.set_int(lt::settings_pack::tracker_completion_timeout, 20);
+    settings.set_int(lt::settings_pack::request_timeout, 20);
+    settings.set_int(lt::settings_pack::connection_speed, 40);
+    settings.set_int(lt::settings_pack::connections_limit, 200);
+    // Never block the app for long when a torrent or the session stops.
+    settings.set_int(lt::settings_pack::stop_tracker_timeout, 1);
     return settings;
 }
 
@@ -1012,7 +1029,10 @@ bool file_needs_tail_metadata(const std::string &path) {
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) {
         return static_cast<char>(std::tolower(ch));
     });
-    return ext == "mp4" || ext == "m4v" || ext == "mov";
+    // MP4/MOV may keep the `moov` index at the end. VLC's MKV demuxer follows
+    // the SeekHead to the `Cues` index at the end while opening, so MKV needs
+    // the tail before playback can start as well.
+    return ext == "mp4" || ext == "m4v" || ext == "mov" || ext == "mkv";
 }
 
 void invalidate_streaming_priorities(JobState &state) {

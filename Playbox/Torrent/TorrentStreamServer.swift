@@ -23,9 +23,22 @@ final class TorrentStreamServer: @unchecked Sendable {
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var stopped = false
+    /// The one connection allowed to move torrent priorities.
+    ///
+    /// VLC opens several connections while it probes a file: one reads the
+    /// header, another jumps to the end for the MP4 `moov` / MKV `Cues` index,
+    /// and later ones follow seeks. Every waiting connection used to re-assert
+    /// its own offset about once a second. libtorrent has a single playback
+    /// position, so the reads kept clearing each other's piece deadlines and
+    /// neither region finished. VLC then sat on "Opening video…".
+    /// Now only the most recent non-edge read steers.
+    private var primaryConnection: ObjectIdentifier?
 
     private static let chunkBytes: Int64 = 256 * 1024
     private static let refocusBytes: Int64 = 2 * 1024 * 1024
+    /// The native bridge always keeps the first and last MiB of the file at top
+    /// priority, so reads there never need to move the playback window.
+    private static let edgeBytes: Int64 = 1024 * 1024
 
     init(source: Source) {
         self.source = source
@@ -110,7 +123,28 @@ final class TorrentStreamServer: @unchecked Sendable {
     }
 
     private func removeConnection(_ id: ObjectIdentifier) {
-        lock.withLock { _ = connections.removeValue(forKey: id) }
+        lock.withLock {
+            _ = connections.removeValue(forKey: id)
+            if primaryConnection == id { primaryConnection = nil }
+        }
+    }
+
+    private func isEdge(_ offset: Int64) -> Bool {
+        let size = source.fileSize
+        return offset < Self.edgeBytes || offset >= size - Self.edgeBytes
+    }
+
+    /// Moves priorities to `offset` when this connection is allowed to steer.
+    /// `claim` makes this connection the steering one (a new read position);
+    /// periodic re-asserts only apply while it still holds that role.
+    private func focus(_ offset: Int64, connection id: ObjectIdentifier, claim: Bool) {
+        guard !isEdge(offset) else { return }
+        let allowed = lock.withLock { () -> Bool in
+            guard !stopped else { return false }
+            if claim { primaryConnection = id }
+            return primaryConnection == id
+        }
+        if allowed { source.focus(offset) }
     }
 
     private func serve(_ connection: NWConnection) async {
@@ -160,25 +194,24 @@ final class TorrentStreamServer: @unchecked Sendable {
         guard let file = try? FileHandle(forReadingFrom: source.fileURL) else { return }
         defer { try? file.close() }
 
+        let id = ObjectIdentifier(connection)
         var position = start
-        var focusedAt: Int64 = -1
+        var focusedAt = position
         var waits = 0
-        source.focus(position)
-        focusedAt = position
+        focus(position, connection: id, claim: true)
 
         while position <= end {
             if closed.isSet || isStopped || Task.isCancelled { return }
 
             let available = source.available(position) ?? 0
             guard available > 0 else {
-                // Re-assert this read position periodically; another connection
-                // (such as a container index read) may have moved priorities.
-                if focusedAt != position || waits % 10 == 0 {
-                    source.focus(position)
-                    focusedAt = position
+                // Re-assert only while this is still the steering read, so an
+                // older blocked connection cannot pull priorities back.
+                if waits % 20 == 19 {
+                    focus(position, connection: id, claim: false)
                 }
                 waits += 1
-                try? await Task.sleep(for: .milliseconds(100))
+                try? await Task.sleep(for: .milliseconds(50))
                 continue
             }
             waits = 0
@@ -199,7 +232,9 @@ final class TorrentStreamServer: @unchecked Sendable {
             position += Int64(data.count)
 
             if position - focusedAt >= Self.refocusBytes {
-                source.focus(position)
+                // Sequential playback reads keep (or take over) steering as
+                // they move past the header into the body of the file.
+                focus(position, connection: id, claim: true)
                 focusedAt = position
             }
         }

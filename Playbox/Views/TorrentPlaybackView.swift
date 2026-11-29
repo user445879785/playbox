@@ -115,12 +115,21 @@ struct TorrentPlaybackView: View {
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .onReceive(engine.$state) { state in
-            guard streamURL == nil else { return }
-            if case .ready(let url) = state {
-                streamURL = url
-            }
+        // `initial: true` also covers a stream that became ready before this
+        // view subscribed, so the player cannot miss the handoff.
+        .onChange(of: engine.state, initial: true) { _, state in
+            adoptStream(from: state)
         }
+        .onDisappear {
+            // Unblock any VLC read that is waiting for pieces before the player
+            // and the torrent job tear down, so closing is instant.
+            engine.stopStreaming()
+        }
+    }
+
+    private func adoptStream(from state: TorrentEngine.EngineState) {
+        guard streamURL == nil, case .ready(let url) = state else { return }
+        streamURL = url
     }
 
     private static let speedFormatter: ByteCountFormatter = {
