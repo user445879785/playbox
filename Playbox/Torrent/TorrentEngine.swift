@@ -75,7 +75,10 @@ final class TorrentEngine: ObservableObject {
         await stopCurrentJob()
         resetPlaybackMeasurements()
 
-        let magnet = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        NetworkSettings.recordTrackers(in: trimmed)
+        // Trackers turned off in Settings → Network are dropped here.
+        let magnet = NetworkSettings.filteringDisabledTrackers(from: trimmed)
         guard !magnet.isEmpty else {
             update(
                 .failed("Empty magnet URL"),
@@ -284,6 +287,7 @@ final class TorrentEngine: ObservableObject {
 
     func cancel() async {
         await stopCurrentJob()
+        TorrentLiveStats.shared.finish("No torrent is playing or downloading.")
         state = .idle
         progress = 0
         peerCount = 0
@@ -568,6 +572,12 @@ final class TorrentEngine: ObservableObject {
         assign(\.bufferedProgress, nextBufferedProgress)
         assign(\.bufferedBytes, buffered)
         assign(\.bufferTargetBytes, target)
+
+        TorrentLiveStats.shared.update(
+            peers: peers,
+            bytesPerSecond: speed,
+            details: diagnostics(for: snapshot)
+        )
 
         update(
             nextState,

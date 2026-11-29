@@ -183,6 +183,9 @@ struct AddonStream: Codable, Identifiable, Hashable {
 
     var torrentTrackerCount: Int { torrentTrackers.count }
 
+    /// Built-in trackers added to every magnet, listed in Settings → Network.
+    static var fallbackTrackers: [String] { fallbackHTTPSSTrackers + fallbackUDPTrackers }
+
     private static let fallbackHTTPSSTrackers = [
         "https://tracker.pmman.tech:443/announce",
         "https://tracker.nekomi.cn:443/announce",

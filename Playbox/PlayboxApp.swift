@@ -7,6 +7,7 @@ struct PlayboxApp: App {
     @StateObject private var downloads = DownloadManager()
 
     init() {
+        NetworkSettings.applyAtLaunch()
         LibtorrentSessionFactory.prewarm()
     }
 
