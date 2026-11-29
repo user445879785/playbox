@@ -57,6 +57,22 @@ struct SettingsView: View {
                 Text("Applies immediately to Discover and Library.")
             }
 
+            Section {
+                NavigationLink {
+                    NetworkSettingsView()
+                } label: {
+                    LabeledContent {
+                        Text(NetworkSettings.resolver == .system ? "System DNS" : "Encrypted DNS")
+                    } label: {
+                        Label("Network", systemImage: "network")
+                    }
+                }
+            } header: {
+                Text("Network")
+            } footer: {
+                Text("DNS server speed test, Cloudflare 1.1.1.1, add-on and tracker tests, and Wi-Fi vs 5G diagnostics.")
+            }
+
             Section("Player") {
                 Toggle("Brightness / volume swipe", isOn: $verticalGestures)
 
