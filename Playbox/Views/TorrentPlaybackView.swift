@@ -54,16 +54,18 @@ struct TorrentPlaybackView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.white.opacity(0.78))
 
-                    Text(String(format: "%.2f%%", engine.cacheProgress * 100))
+                    Text(String(format: "%.1f%%", engine.cacheProgress * 100))
                         .font(.system(size: 27, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .contentTransition(.numericText())
+                        .contentTransition(.numericText(value: engine.cacheProgress))
+                        .animation(.easeOut(duration: 0.18), value: engine.cacheProgress)
                         .foregroundStyle(.white)
 
                     Text(formatSpeed(engine.downloadSpeed))
                         .font(.system(size: 14, weight: .medium))
                         .monospacedDigit()
-                        .contentTransition(.numericText())
+                        .contentTransition(.numericText(value: engine.downloadSpeed))
+                        .animation(.easeOut(duration: 0.18), value: engine.downloadSpeed)
                         .foregroundStyle(.white.opacity(0.9))
 
                     Text(statusTitle)
@@ -74,6 +76,7 @@ struct TorrentPlaybackView: View {
                         .font(.system(size: 13))
                         .monospacedDigit()
                         .contentTransition(.numericText())
+                        .animation(.easeOut(duration: 0.18), value: engine.receivedBytes)
                         .foregroundStyle(.white.opacity(0.84))
 
                     Text(engine.diagnosticText)
@@ -120,20 +123,29 @@ struct TorrentPlaybackView: View {
         }
     }
 
-    private func formatSpeed(_ bytesPerSecond: Double) -> String {
-        guard bytesPerSecond > 0 else { return "0 B/s" }
+    private static let speedFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         formatter.allowedUnits = [.useKB, .useMB, .useGB]
         formatter.includesUnit = true
         formatter.isAdaptive = true
-        return formatter.string(fromByteCount: Int64(bytesPerSecond)) + "/s"
+        return formatter
+    }()
+
+    private static let sizeFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
+    private func formatSpeed(_ bytesPerSecond: Double) -> String {
+        guard bytesPerSecond > 0 else { return "0 B/s" }
+        return Self.speedFormatter.string(fromByteCount: Int64(bytesPerSecond)) + "/s"
     }
 
     /// e.g. "Downloaded 12.4 MB of 1.8 GB (0.69%) · 2 peers"
     private var downloadedText: String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
+        let formatter = Self.sizeFormatter
         let received = max(engine.receivedBytes, Int64(engine.progress * Double(engine.fileSize)))
         var text = "Downloaded " + formatter.string(fromByteCount: received)
         if engine.fileSize > 0 {

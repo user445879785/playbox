@@ -18,7 +18,8 @@ final class TorrentEngine: ObservableObject {
     @Published private(set) var bufferedBytes: Int64 = 0
     @Published private(set) var bufferTargetBytes: Int64 = 0
     @Published private(set) var diagnosticText: String = "libtorrent starting…"
-    /// Bytes received so far (updated every 50 ms) and the selected file's size.
+    /// Bytes received so far and the selected file's size. Published at most
+    /// `uiInterval` apart so SwiftUI does not redraw the screen 20 times a second.
     @Published private(set) var receivedBytes: Int64 = 0
     @Published private(set) var fileSize: Int64 = 0
 
@@ -32,6 +33,11 @@ final class TorrentEngine: ObservableObject {
     @Published private(set) var rebufferCount = 0
     @Published private(set) var rebufferSeconds: Double = 0
 
+    /// Native progress arrives about every 50 ms. Publishing every snapshot made
+    /// SwiftUI re-render the loading screen, the player and the detail page
+    /// behind it ~20 times a second. Five updates a second keeps numbers live.
+    private static let uiInterval: TimeInterval = 0.2
+    private var lastUIPublishAt = Date.distantPast
     private var operationStartedAt: Date?
     private var stallStartedAt: Date?
     private var streamingURL: URL?
@@ -416,6 +422,7 @@ final class TorrentEngine: ObservableObject {
 
     private func resetPlaybackMeasurements() {
         operationStartedAt = Date()
+        lastUIPublishAt = .distantPast
         streamingURL = nil
         completedFile = false
         selectedFileSize = 0
@@ -504,8 +511,9 @@ final class TorrentEngine: ObservableObject {
         let contiguous = nativePlaybackPosition == nil
             ? max(0, snapshot.streamingBufferedBytes ?? 0)
             : nativePlaybackBufferedBytes
+        var nextBufferedProgress = bufferedProgress
         if selectedFileSize > 0 {
-            bufferedProgress = min(
+            nextBufferedProgress = min(
                 max(0, nativePlaybackPosition ?? 0) + Double(contiguous) / Double(selectedFileSize),
                 1
             )
@@ -516,18 +524,18 @@ final class TorrentEngine: ObservableObject {
             ?? snapshot.swarmDiagnostics?.connectedPeers
             ?? 0
         var speed = max(0, snapshot.bytesPerSecond ?? 0)
+        var latestReceivedBytes = receivedBytes
         if let received = snapshot.receivedBytes {
             // libtorrent's own rate refreshes about once a second; measure
             // from the byte counter instead so the speed moves with the data.
             let now = Date()
-            receivedBytes = received
+            latestReceivedBytes = received
             speedSamples.append((now, received))
             speedSamples.removeAll { now.timeIntervalSince($0.0) > 1.5 }
             if let first = speedSamples.first, now.timeIntervalSince(first.0) >= 0.3 {
                 speed = Double(received - first.1) / now.timeIntervalSince(first.0)
             }
         }
-        fileSize = selectedFileSize
         let buffered = max(0, snapshot.streamingBufferedBytes ?? 0)
         let target = max(0, snapshot.streamingBufferTargetBytes ?? 0)
         let headProgress = target > 0
@@ -537,13 +545,22 @@ final class TorrentEngine: ObservableObject {
             min(max($0 / 100.0, 0), 1)
         } ?? headProgress
 
-        downloadSpeed = speed
-        bufferedBytes = buffered
-        bufferTargetBytes = target
-        cacheProgress = startupProgress
+        let nextState = streamingURL.map(EngineState.ready) ?? (resolving ? .resolving : .downloading)
+        let now = Date()
+        // State changes always publish; repeated progress snapshots are throttled.
+        guard nextState != state || now.timeIntervalSince(lastUIPublishAt) >= Self.uiInterval else {
+            return
+        }
+        lastUIPublishAt = now
+
+        assign(\.receivedBytes, latestReceivedBytes)
+        assign(\.fileSize, selectedFileSize)
+        assign(\.bufferedProgress, nextBufferedProgress)
+        assign(\.bufferedBytes, buffered)
+        assign(\.bufferTargetBytes, target)
 
         update(
-            streamingURL.map(EngineState.ready) ?? (resolving ? .resolving : .downloading),
+            nextState,
             progress: normalizedProgress,
             peers: peers,
             speed: speed,
@@ -652,13 +669,24 @@ final class TorrentEngine: ObservableObject {
         diagnostics: String,
         onUpdate: ((EngineState, Double, Int, Double, Double, String) -> Void)?
     ) {
-        state = nextState
-        progress = nextProgress
-        peerCount = peers
-        downloadSpeed = speed
-        cacheProgress = nextCacheProgress
-        diagnosticText = diagnostics
+        assign(\.state, nextState)
+        assign(\.progress, nextProgress)
+        assign(\.peerCount, peers)
+        assign(\.downloadSpeed, speed)
+        assign(\.cacheProgress, nextCacheProgress)
+        assign(\.diagnosticText, diagnostics)
         onUpdate?(nextState, nextProgress, peers, speed, nextCacheProgress, diagnostics)
+    }
+
+    /// Writing an unchanged value to an @Published property still fires
+    /// objectWillChange and re-renders every observer. Skip identical writes.
+    private func assign<Value: Equatable>(
+        _ keyPath: ReferenceWritableKeyPath<TorrentEngine, Value>,
+        _ value: Value
+    ) {
+        if self[keyPath: keyPath] != value {
+            self[keyPath: keyPath] = value
+        }
     }
 
     private static func isSupportedVideo(_ path: String) -> Bool {

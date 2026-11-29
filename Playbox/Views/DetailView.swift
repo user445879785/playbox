@@ -578,7 +578,10 @@ struct DetailView: View {
             streaming: action == .play
         ) { state, progress, peers, speed, cacheProgress, diagnostics in
             guard torrentOperationID == operationID else { return }
-            torrentState = state
+            if torrentState != state { torrentState = state }
+            // Play shows its own full-screen progress. Updating these rows too
+            // re-rendered this whole page underneath the player several times a second.
+            guard action == .download else { return }
             torrentProgress = progress
             torrentPeerCount = peers
             torrentDownloadSpeed = speed
