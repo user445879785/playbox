@@ -140,7 +140,7 @@ struct NetworkSettingsView: View {
     private func testAddons() async {
         let addons = store.addons.map { ($0.id, $0.baseURL.appendingPathComponent("manifest.json")) }
         addonResults = [:]
-        testingAddons = Set(addons.map(\.0))
+        testingAddons = Set(addons.map { $0.0 })
         await withTaskGroup(of: (String, ProbeResult).self) { group in
             for (id, url) in addons {
                 group.addTask { (id, await NetworkProbe.httpLatency(url)) }
@@ -181,7 +181,7 @@ struct TrackerListView: View {
                 Text("Turned-off trackers are removed from magnets before playback. DHT still finds peers without them.")
             }
 
-            Section("\(trackers.count - disabled.count) of \(trackers.count) on") {
+            Section("\(enabledCount) of \(trackers.count) on") {
                 ForEach(trackers, id: \.self) { tracker in
                     Toggle(isOn: binding(for: tracker)) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -199,6 +199,10 @@ struct TrackerListView: View {
             }
         }
         .navigationTitle("Trackers")
+    }
+
+    private var enabledCount: Int {
+        trackers.filter { !disabled.contains(NetworkSettings.normalizedTracker($0)) }.count
     }
 
     private func binding(for tracker: String) -> Binding<Bool> {
@@ -398,7 +402,7 @@ struct NetworkDiagnosticsView: View {
                 await NetworkProbe.httpLatency(url)
             }))
         }
-        rows = tests.map(\.0)
+        rows = tests.map { $0.0 }
         // One at a time so tests do not compete for the same link.
         for (row, test) in tests {
             let result = await test()
