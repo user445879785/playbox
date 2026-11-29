@@ -1,3 +1,21 @@
+# Current source update — 2026-11-29 (branch `claude/inspiring-gates-aj3mag`)
+
+**Not built yet.** The GitHub Actions job could not get a macOS runner (it failed in seconds with no steps; check Actions minutes / billing). Build the branch before merging; nothing here has been compiled or run on a device.
+
+Fixes:
+- **Buffering screen lag.** The engine published every ~50 ms native snapshot to many `@Published` properties, and `DetailView` mirrored them into `@State`, so the loading screen, the player and the detail page behind the cover re-rendered ~20×/s. Progress publishes are now throttled to 5/s (state changes are immediate), identical writes are skipped, and `DetailView` no longer mirrors numbers during Play.
+- **Stuck on "Opening video…".** VLC reads the header and the container index (MP4 `moov` / MKV `Cues` at the end) on separate HTTP connections. Each blocked connection re-asserted the single libtorrent playback position once a second, which cleared the other's piece deadlines, so neither finished. `TorrentStreamServer` now lets only the newest non-edge read steer; reads in the first/last MiB never move the window. The native bridge also prefetches the MKV tail and `stream_ready` waits for it. The loading view adopts the ready URL with `onChange(initial: true)`.
+- **Freeze/crash when closing while opening.** VLC players were stopped/released on the main thread while VLC's input thread was blocked in a stream-server read, and stopping the server also needed the main thread. Players are now retired on a background queue, and the stream server stops in `TorrentPlaybackView.onDisappear`. Each Play also created and later destroyed a libtorrent session on the main thread (blocking destructor); there is now one shared session (`LibtorrentSessionFactory.shared()`), prewarmed at launch, so DHT stays warm.
+- **Slow on home Wi-Fi.** Requests used 60 s default timeouts (now 15 s idle via `PlayboxNetwork.api`); saved add-ons loaded sequentially at launch (now parallel); libtorrent announces to all trackers/tiers with shorter connect/tracker timeouts.
+
+Features:
+- Settings → Network: DNS picker (System/Cloudflare/Google/Quad9) with live "Test all" that picks the fastest; "Use Cloudflare 1.1.1.1 (encrypted DNS)" toggle; add-on latency; tracker list with tests and on/off switches (disabled trackers are stripped from magnets); Network diagnostics (IPv4/IPv6 TCP+TLS, system vs DoH DNS, download speed, torrent peers/speed, verdict, shareable report).
+- Encrypted DNS uses `NWParameters.PrivacyContext.default.requireEncryptedNameResolution` with an IP-literal DoH URL. It is not a VPN. **Limitation:** libtorrent's own tracker hostname lookups (getaddrinfo) are not covered.
+
+Needs iPhone testing: build passes; MP4 and MKV start time after "ready"; closing at every stage (resolving, buffering, opening, playing) is instant with no crash; second Play starts faster (warm DHT); encrypted DNS toggle on Wi-Fi vs 5G; diagnostics results on both networks; disabled trackers really disappear from playback.
+
+---
+
 # Current source update — 2026-10-11
 
 The notes below describe earlier releases. Current baseline before this update was v1.0.76, which added reported seeder sorting.
