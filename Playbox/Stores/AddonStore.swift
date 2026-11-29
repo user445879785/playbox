@@ -35,7 +35,7 @@ final class AddonStore: ObservableObject {
             if urls.isEmpty {
                 await install(Self.featured[0].manifestURL)
             } else {
-                for url in urls { await install(url) }
+                await restore(urls)
             }
         }
     }
@@ -63,6 +63,46 @@ final class AddonStore: ObservableObject {
         } catch {
             errorMessage = "\(url.host ?? "Add-on"): \(error.localizedDescription)"
         }
+    }
+
+    /// Loads saved add-ons in parallel, keeping their saved order.
+    ///
+    /// They used to load one after another, so a single slow or unreachable
+    /// add-on (60 s default timeout) held every other catalog back at launch.
+    private func restore(_ urls: [String]) async {
+        let client = client
+        let bases = urls.map(baseURLString).compactMap(URL.init(string:))
+        let results = await withTaskGroup(of: (Int, AddonManifest?, String?).self) { group in
+            for (index, url) in bases.enumerated() {
+                group.addTask {
+                    do {
+                        return (index, try await client.manifest(baseURL: url), nil)
+                    } catch {
+                        return (index, nil, "\(url.host ?? "Add-on"): \(error.localizedDescription)")
+                    }
+                }
+            }
+            var collected: [(Int, AddonManifest?, String?)] = []
+            for await result in group { collected.append(result) }
+            return collected.sorted { $0.0 < $1.0 }
+        }
+
+        var loaded: [InstalledAddon] = []
+        var failures: [String] = []
+        for (index, manifest, failure) in results {
+            if let manifest {
+                guard !loaded.contains(where: { $0.manifest.id == manifest.id }) else { continue }
+                loaded.append(.init(baseURL: bases[index], manifest: manifest))
+            } else if let failure {
+                failures.append(failure)
+            }
+        }
+        // Keep anything installed meanwhile, then add the restored ones.
+        let restoredIDs = Set(loaded.map(\.manifest.id))
+        addons = loaded + addons.filter { !restoredIDs.contains($0.manifest.id) }
+        errorMessage = failures.isEmpty ? nil : failures.joined(separator: "\n")
+        // Do not persist here: an add-on that failed only because the network
+        // was down must stay saved for the next launch.
     }
 
     func remove(at offsets: IndexSet) {

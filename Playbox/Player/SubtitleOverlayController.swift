@@ -36,7 +36,7 @@ final class SubtitleOverlayController: ObservableObject {
         isLoading = true
         loadTask = Task { [weak self] in
             do {
-                let (data, response) = try await URLSession.shared.data(from: url)
+                let (data, response) = try await PlayboxNetwork.api.data(from: url)
                 guard !Task.isCancelled else { return }
                 if let http = response as? HTTPURLResponse,
                    !(200..<300).contains(http.statusCode) {

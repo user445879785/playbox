@@ -26,7 +26,13 @@ final class DownloadManager: NSObject, ObservableObject, URLSessionDownloadDeleg
 
     override init() {
         super.init()
-        session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+        let configuration = URLSessionConfiguration.default
+        // Large files may take a long time overall, but a connection that has
+        // stopped sending data for 30 s is stalled and should fail visibly.
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 24 * 60 * 60
+        configuration.waitsForConnectivity = true
+        session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
 
     // MARK: - Public API
