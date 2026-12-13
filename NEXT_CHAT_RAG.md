@@ -1,3 +1,30 @@
+# Update — 2026-12-13: series playback + add-on store
+
+- **Series ("can't watch TV shows")**: every episode shared the show's resume position
+  (LibraryStore keyed by the series id), so episode 2 opened at episode 1's last spot, often
+  near the end, and torrent playback stalled waiting for pieces there. MetaPreview now has
+  `playbackID` (not encoded); DetailView hands the player `playbackItem` (episode id +
+  "Show · S1E2 · Title"), and LibraryStore keeps positions per episode
+  (`playbox.library.episodePositions`).
+- Titles/episodes/catalogs/streams/subtitles decode loosely (`Lossy<T>`, `flexString`,
+  `flexInt`): Cinemeta's `name`/`number`, numbers as strings, one bad element no longer
+  empties a list. Streams read `description` when there's no `title` (`stream.details`).
+- Details: Cinemeta for `tt` ids, else any installed add-on whose manifest serves `meta`
+  for the type/id (`AddonManifest.serves`); `hasEpisodes` also covers anime/channels.
+  Default season skips 0 (specials). Failed episode list → message + Try Again.
+- Sources/subtitles asked only of add-ons that serve them; 25 s request timeout.
+- **Add-on store** (AddonsView/AddonStore): Featured + "All Add-ons" from
+  api.strem.io/addonscollection.json and stremio-addons.net's addon_catalog (cached a day in
+  Caches/addon-catalogue.json), adult and unusable ones dropped, sources first; chips, search,
+  logos, Install / Installed (Remove) / Set Up (opens <base>/configure). The app registers
+  `stremio://` and `playbox://` URL schemes so a configure page's Install button installs
+  into Playbox; Paste Link under Install from Link.
+- Model/store code was compile-checked with Swift 6.0.3 on Linux (Combine shimmed); the
+  SwiftUI views were not compiled: GitHub Actions refused to start ("account is locked due
+  to a billing issue"), so no IPA was built. Fix billing, then run build-ipa.yml.
+
+---
+
 # Current source update — 2026-10-11
 
 The notes below describe earlier releases. Current baseline before this update was v1.0.76, which added reported seeder sorting.
