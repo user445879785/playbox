@@ -28,6 +28,12 @@ targets:
       properties:
         # Allow 120 Hz on ProMotion iPhones.
         CADisableMinimumFrameDurationOnPhone: true
+        # Add-on websites' Install buttons (stremio://) and playbox:// links open the app.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.playboxapp.playbox.addons
+            CFBundleURLSchemes:
+              - playbox
+              - stremio
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.playboxapp.playbox

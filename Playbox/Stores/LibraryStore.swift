@@ -23,6 +23,9 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var recent: [Entry] = []
     private let savedKey = "playbox.library.saved"
     private let recentKey = "playbox.library.recent"
+    private let episodeKey = "playbox.library.episodePositions"
+    /// episode id → [position in seconds, when it was saved]
+    private var episodePositions: [String: [Double]] = [:]
 
     init() { load() }
 
@@ -42,12 +45,30 @@ final class LibraryStore: ObservableObject {
     }
 
     func position(for item: MetaPreview) -> Double {
-        recent.first(where: { $0.id == item.id })?.position ?? 0
+        // A series keeps one position per episode: episode 2 must not start where
+        // episode 1 was left (that jumped near the end and stalled on torrents).
+        if let key = item.playbackID {
+            return episodePositions[key]?.first ?? 0
+        }
+        return recent.first(where: { $0.id == item.id })?.position ?? 0
     }
 
     func updatePlayback(_ item: MetaPreview, position: Double, duration: Double) {
         guard position.isFinite, duration.isFinite, duration > 0, position >= 0 else { return }
         let fraction = min(1, max(0, position / duration))
+        if let key = item.playbackID {
+            if fraction < 0.95 {
+                episodePositions[key] = [position, Date().timeIntervalSince1970]
+            } else {
+                episodePositions[key] = nil
+            }
+            if episodePositions.count > 500 {
+                // Only kept for resuming: the least recently played go first.
+                let newest = episodePositions.sorted { ($0.value.last ?? 0) > ($1.value.last ?? 0) }.prefix(400)
+                episodePositions = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+            }
+            UserDefaults.standard.set(episodePositions, forKey: episodeKey)
+        }
         recent.removeAll { $0.id == item.id }
         if fraction < 0.95 {
             var value = entry(item, progress: fraction)
@@ -75,6 +96,7 @@ final class LibraryStore: ObservableObject {
         let d = JSONDecoder()
         if let data = UserDefaults.standard.data(forKey: savedKey) { saved = (try? d.decode([Entry].self, from: data)) ?? [] }
         if let data = UserDefaults.standard.data(forKey: recentKey) { recent = (try? d.decode([Entry].self, from: data)) ?? [] }
+        episodePositions = UserDefaults.standard.dictionary(forKey: episodeKey) as? [String: [Double]] ?? [:]
     }
 
     private func persist() {

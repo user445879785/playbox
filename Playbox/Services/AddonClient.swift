@@ -68,10 +68,41 @@ struct AddonClient {
         return value.streams
     }
 
+    /// Every add-on a public add-on list names: Stremio's collection (a JSON array of
+    /// {transportUrl, manifest}) or the protocol's addon_catalog answer ({"addons": [...]}).
+    /// Malformed entries are skipped.
+    func addonList(url: URL) async throws -> [AddonListEntry] {
+        let data = try await getData(url, timeout: 40)
+        let decoder = JSONDecoder()
+        if let list = try? decoder.decode([Lossy<AddonListEntry>].self, from: data) {
+            return list.compactMap(\.value)
+        }
+        struct Wrapped: Decodable { let addons: [Lossy<AddonListEntry>] }
+        return try decoder.decode(Wrapped.self, from: data).addons.compactMap(\.value)
+    }
+
     private func get<T: Decodable>(_ url: URL) async throws -> T {
-        let (data, response) = try await URLSession.shared.data(from: url)
+        try decoder.decode(T.self, from: try await getData(url))
+    }
+
+    private func getData(_ url: URL, timeout: TimeInterval = 25) async throws -> Data {
+        // An add-on that never answers must not keep a page loading for a minute.
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
+        let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse,
               200..<300 ~= http.statusCode else { throw AddonError.invalidResponse }
-        return try decoder.decode(T.self, from: data)
+        return data
     }
+}
+
+/// One entry of a public add-on list.
+struct AddonListEntry: Codable, Identifiable, Hashable {
+    let transportUrl: String
+    let manifest: AddonManifest
+
+    var id: String { transportUrl }
+
+    static func == (a: AddonListEntry, b: AddonListEntry) -> Bool { a.transportUrl == b.transportUrl }
+    func hash(into hasher: inout Hasher) { hasher.combine(transportUrl) }
 }

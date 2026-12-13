@@ -29,6 +29,8 @@ struct DetailView: View {
     @State private var torrentTask: Task<Void, Never>?
     @State private var torrentErrors: [String: String] = [:]
     @State private var torrentDownloads: [String: URL] = [:]
+    @State private var loadingDetails = true
+    @State private var detailsError: String?
     private let cinemeta = URL(string: "https://v3-cinemeta.strem.io")!
 
     var body: some View {
@@ -54,7 +56,7 @@ struct DetailView: View {
         .fullScreenCover(item: $playerURL) { value in
             TrackedPlayerView(
                 url: value.url,
-                item: metadata ?? item,
+                item: playbackItem,
                 subtitles: value.subtitles,
                 selectedSubtitle: value.selectedSubtitle
             )
@@ -66,7 +68,7 @@ struct DetailView: View {
         }) { session in
             TorrentPlaybackView(
                 engine: session.engine,
-                item: metadata ?? item,
+                item: playbackItem,
                 subtitles: session.subtitles,
                 selectedSubtitle: session.selectedSubtitle
             )
@@ -97,13 +99,54 @@ struct DetailView: View {
         }
     }
 
+    /// The title as handed to the player: for a series, it carries the episode being
+    /// played, so the resume position is that episode's and the player shows its name.
+    private var playbackItem: MetaPreview {
+        let base = metadata ?? item
+        guard isEpisodic, let id = selectedEpisodeID else { return base }
+        var name = base.name
+        if let episode = base.videos?.first(where: { $0.id == id }) {
+            var label = ""
+            if let season = episode.season, let number = episode.episode {
+                label = "S\(season)E\(number)"
+            }
+            if let title = episode.title, !title.isEmpty {
+                label += label.isEmpty ? title : " · \(title)"
+            }
+            if !label.isEmpty { name += " · " + label }
+        }
+        return MetaPreview(
+            id: base.id, type: base.type, name: name, poster: base.poster,
+            description: base.description, imdbRating: base.imdbRating,
+            releaseInfo: base.releaseInfo, genres: base.genres, runtime: base.runtime,
+            background: base.background, videos: nil, playbackID: id
+        )
+    }
+
+    /// The page lists episodes (a series, or another kind sent with videos).
+    private var isEpisodic: Bool { (metadata ?? item).hasEpisodes }
+
     private var posterURL: URL? {
         guard let value = metadata?.poster ?? item.poster else { return nil }
         return URL(string: value)
     }
 
     @ViewBuilder private var episodes: some View {
-        if item.type == "series", let videos = metadata?.videos, !videos.isEmpty {
+        if isEpisodic, loadingDetails {
+            Section("Episodes") {
+                HStack { Spacer(); ProgressView("Loading episodes…"); Spacer() }
+            }
+        } else if isEpisodic, (metadata?.videos ?? []).isEmpty {
+            Section("Episodes") {
+                ContentUnavailableView {
+                    Label("No episodes found", systemImage: "tv")
+                } description: {
+                    Text(detailsError ?? "None of the installed add-ons listed this show's episodes.")
+                } actions: {
+                    Button("Try Again") { Task { await loadDetails() } }
+                }
+            }
+        } else if isEpisodic, let videos = metadata?.videos, !videos.isEmpty {
             Section("Episodes") {
                 Picker("Season", selection: $selectedSeason) {
                     ForEach(seasons(in: videos), id: \.self) { season in Text("Season \(season)").tag(season) }
@@ -177,8 +220,8 @@ struct DetailView: View {
     private var unsupportedStreams: [AddonStream] { streams.filter { $0.playableURL == nil && !$0.isTorrent } }
 
     private var sources: some View {
-        Section(selectedEpisodeID == nil && item.type == "series" ? "Sources" : "Play") {
-            if item.type == "series" && selectedEpisodeID == nil {
+        Section(selectedEpisodeID == nil && isEpisodic ? "Sources" : "Play") {
+            if isEpisodic && selectedEpisodeID == nil {
                 ContentUnavailableView("Choose an episode", systemImage: "rectangle.stack", description: Text("Select an episode above to find its available sources."))
             } else if isLoadingSources {
                 HStack { Spacer(); ProgressView("Finding sources…"); Spacer() }
@@ -189,7 +232,7 @@ struct DetailView: View {
             }
 
             if !isLoadingSources,
-               !(item.type == "series" && selectedEpisodeID == nil),
+               !(isEpisodic && selectedEpisodeID == nil),
                let preferred = playableStreams.first ?? torrentStreams.first {
                 Button {
                     if let url = preferred.playableURL {
@@ -233,7 +276,7 @@ struct DetailView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(stream.quality).font(.headline)
-                                Text(stream.title ?? stream.name ?? "Direct stream").font(.caption).lineLimit(2)
+                                Text(stream.details ?? stream.name ?? "Direct stream").font(.caption).lineLimit(2)
                                 Text(stream.sourceSummary).font(.caption2).foregroundStyle(.secondary)
                                 downloadStatus(for: stream)
                             }
@@ -252,7 +295,7 @@ struct DetailView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(stream.quality).font(.headline)
-                        Text(stream.title ?? stream.name ?? "Torrent source").font(.caption).lineLimit(2)
+                        Text(stream.details ?? stream.name ?? "Torrent source").font(.caption).lineLimit(2)
                         Text(stream.sourceSummary).font(.caption2).foregroundStyle(.secondary)
                         if let seeders = stream.seederCount {
                             Label("\(seeders.formatted()) seeders", systemImage: "person.2.fill")
@@ -305,11 +348,11 @@ struct DetailView: View {
                 }
             }
 
-            if !(item.type == "series" && selectedEpisodeID == nil) && !unsupportedStreams.isEmpty {
+            if !(isEpisodic && selectedEpisodeID == nil) && !unsupportedStreams.isEmpty {
                 DisclosureGroup("Unavailable sources (\(unsupportedStreams.count))", isExpanded: $showUnsupported) {
                     ForEach(unsupportedStreams) { stream in
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(stream.title ?? stream.name ?? "Source").font(.caption).lineLimit(2)
+                            Text(stream.details ?? stream.name ?? "Source").font(.caption).lineLimit(2)
                             Text(stream.playbackStatus).font(.caption2).foregroundStyle(.secondary)
                         }.padding(.vertical, 3)
                     }
@@ -480,15 +523,51 @@ struct DetailView: View {
     }
 
     private func loadDetails() async {
-        metadata = try? await AddonClient().meta(baseURL: cinemeta, type: item.type, id: item.id)
-        if item.type == "series", let videos = metadata?.videos, let firstSeason = seasons(in: videos).first {
-            selectedSeason = firstSeason
+        loadingDetails = true
+        detailsError = nil
+        defer { loadingDetails = false }
+        metadata = await fetchMeta()
+        let title = metadata ?? item
+        if title.hasEpisodes {
             selectedEpisodeID = nil
             streams = []
             subtitles = []
+            if let videos = metadata?.videos, !videos.isEmpty {
+                // Season 0 holds specials: start on the first real season when there is one.
+                let all = seasons(in: videos)
+                selectedSeason = all.first(where: { $0 > 0 }) ?? all.first ?? 1
+            }
             return
         }
         await loadMedia(id: item.id)
+    }
+
+    /// The title's details: Cinemeta for IMDb ids, then every installed add-on that serves
+    /// details for this type and id (anime, channels and other catalogs use their own ids).
+    /// The first answer with episodes wins; else the first answer at all.
+    private func fetchMeta() async -> MetaPreview? {
+        var candidates: [URL] = []
+        if item.id.hasPrefix("tt") { candidates.append(cinemeta) }
+        for addon in store.addons where addon.manifest.servesMeta(type: item.type, id: item.id) {
+            if !candidates.contains(addon.baseURL) { candidates.append(addon.baseURL) }
+        }
+        if !item.id.hasPrefix("tt"), !candidates.contains(cinemeta) { candidates.append(cinemeta) }
+
+        var firstAnswer: MetaPreview?
+        var lastError: Error?
+        for base in candidates {
+            do {
+                let meta = try await AddonClient().meta(baseURL: base, type: item.type, id: item.id)
+                if !meta.hasEpisodes || !(meta.videos ?? []).isEmpty { return meta }
+                if firstAnswer == nil { firstAnswer = meta }
+            } catch {
+                lastError = error
+            }
+        }
+        if firstAnswer == nil, let lastError {
+            detailsError = "Couldn't load the episode list: \(lastError.localizedDescription)"
+        }
+        return firstAnswer
     }
 
     private func loadMedia(id: String) async {
@@ -500,11 +579,22 @@ struct DetailView: View {
         var foundStreams: [AddonStream] = []
         var foundSubtitles: [AddonSubtitle] = []
         await withTaskGroup(of: ([AddonStream], [AddonSubtitle]).self) { group in
+            let type = (metadata ?? item).type
             for addon in store.addons {
+                // Ask only the add-ons that serve sources/subtitles for this kind and id
+                // (a catalog-only add-on answers 404 and slows nothing, but some time out).
+                let wantsStreams = addon.manifest.serves("stream", type: type, id: id)
+                let wantsSubtitles = addon.manifest.serves("subtitles", type: type, id: id)
+                guard wantsStreams || wantsSubtitles else { continue }
+                let base = addon.baseURL
                 group.addTask {
-                    async let s = try? AddonClient().streams(baseURL: addon.baseURL, type: item.type, id: id)
-                    async let c = try? AddonClient().subtitles(baseURL: addon.baseURL, type: item.type, id: id)
-                    return (await s ?? [], await c ?? [])
+                    async let s: [AddonStream] = wantsStreams
+                        ? ((try? await AddonClient().streams(baseURL: base, type: type, id: id)) ?? [])
+                        : []
+                    async let c: [AddonSubtitle] = wantsSubtitles
+                        ? ((try? await AddonClient().subtitles(baseURL: base, type: type, id: id)) ?? [])
+                        : []
+                    return (await s, await c)
                 }
             }
             for await result in group {
